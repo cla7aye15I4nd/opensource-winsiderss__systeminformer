@@ -10,6 +10,11 @@
  */
 
 #include "agenttools.h"
+#include <shobjidl.h>
+
+DEFINE_GUID(CLSID_ShellLink, 0x00021401, 0x0000, 0x0000, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
+DEFINE_GUID(IID_IShellLinkW, 0x000214f9, 0x0000, 0x0000, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
+DEFINE_GUID(IID_IPersistFile, 0x0000010b, 0x0000, 0x0000, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
 
 typedef enum _AT_STARTUP_IMAGE
 {
@@ -442,6 +447,37 @@ VOID AtpReadRunKeys(
     }
 }
 
+// The program a shortcut names, as stored. IShellLink::Resolve is not used: it searches for a target
+// that moved and can rewrite the shortcut. NULL for a shortcut to something that is not a file.
+PPH_STRING AtpGetShortcutTarget(
+    _In_ PPH_STRING FileName
+    )
+{
+    IShellLinkW* shellLink;
+    IPersistFile* persistFile;
+    PPH_STRING target = NULL;
+    WCHAR buffer[MAX_PATH] = L"";
+
+    if (HR_FAILED(PhGetClassObject(L"windows.storage.dll", &CLSID_ShellLink, &IID_IShellLinkW, &shellLink)))
+        return NULL;
+
+    if (HR_SUCCESS(IShellLinkW_QueryInterface(shellLink, &IID_IPersistFile, &persistFile)))
+    {
+        if (HR_SUCCESS(IPersistFile_Load(persistFile, PhGetString(FileName), STGM_READ)) &&
+            HR_SUCCESS(IShellLinkW_GetPath(shellLink, buffer, RTL_NUMBER_OF(buffer), NULL, SLGP_RAWPATH)) &&
+            buffer[0])
+        {
+            target = PhCreateString(buffer);
+        }
+
+        IPersistFile_Release(persistFile);
+    }
+
+    IShellLinkW_Release(shellLink);
+
+    return target;
+}
+
 _Function_class_(PH_ENUM_DIRECTORY_FILE)
 BOOLEAN NTAPI AtpStartupFolderCallback(
     _In_ HANDLE RootDirectory,
@@ -466,9 +502,23 @@ BOOLEAN NTAPI AtpStartupFolderCallback(
         !PhEqualStringZ(name->Buffer, L"desktop.ini", TRUE))
     {
         PPH_STRING path;
+        PPH_STRING target = NULL;
+        BOOLEAN shortcut;
 
         path = PhConcatStringRef3(&context->Location->sr, &separator, &name->sr);
-        AtpAddStartupEntry(context, name, path, NULL, NULL);
+        shortcut = PhEndsWithString2(name, L".lnk", TRUE);
+
+        if (shortcut)
+            target = AtpGetShortcutTarget(path);
+
+        // The shortcut being there says nothing about the file it opens.
+        if ((shortcut && !target) || PhEndsWithString2(name, L".url", TRUE))
+            context->ImageKind = AtStartupImageNone;
+        else
+            context->ImageKind = AtStartupImagePath;
+
+        AtpAddStartupEntry(context, name, path, target, NULL);
+        PhClearReference(&target);
         PhDereferenceObject(path);
     }
 

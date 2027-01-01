@@ -2127,6 +2127,8 @@ VOID AtpFindRegistryKeys(
     HANDLE rootDirectory = NULL;
     PCWSTR nativeRoot = NULL;
     PVOID structured;
+    PVOID notSearched;
+    PPH_STRING contains;
     ULONG64 deadline;
     ULONG next = 0;
     ULONG searched = 0;
@@ -2142,11 +2144,22 @@ VOID AtpFindRegistryKeys(
     memset(&context, 0, sizeof(AT_FIND_REGISTRY_CONTEXT));
     context.NameContains = AtGetArgumentString(Call->Arguments, "name_contains");
     context.DataContains = AtGetArgumentString(Call->Arguments, "data_contains");
+    contains = AtGetArgumentString(Call->Arguments, "contains");
+
+    if (!PhIsNullOrEmptyString(contains))
+    {
+        if (PhIsNullOrEmptyString(context.NameContains))
+            PhMoveReference(&context.NameContains, PhReferenceObject(contains));
+        if (PhIsNullOrEmptyString(context.DataContains))
+            PhMoveReference(&context.DataContains, PhReferenceObject(contains));
+    }
+
+    PhClearReference(&contains);
 
     if (PhIsNullOrEmptyString(context.NameContains) && PhIsNullOrEmptyString(context.DataContains))
     {
         AtSetToolError(Result, "invalid_arguments", STATUS_INVALID_PARAMETER,
-            L"Give name_contains, data_contains or both; this walks every key under path.");
+            L"Give contains, name_contains or data_contains; this walks every key under path.");
         PhClearReference(&context.NameContains);
         PhClearReference(&context.DataContains);
         PhDereferenceObject(path);
@@ -2227,6 +2240,19 @@ VOID AtpFindRegistryKeys(
     structured = PhCreateJsonObject();
     AtJsonAddString(structured, "path", path);
     AtAddRows(structured, "matches", &context.Rows);
+
+    notSearched = PhCreateJsonArray();
+
+    if (!context.NameContains)
+    {
+        PhAddJsonArrayObject(notSearched, PhCreateJsonStringObject("key names"));
+        PhAddJsonArrayObject(notSearched, PhCreateJsonStringObject("value names"));
+    }
+
+    if (!context.DataContains)
+        PhAddJsonArrayObject(notSearched, PhCreateJsonStringObject("value data"));
+
+    PhAddJsonObjectValue(structured, "not_searched", notSearched);
     PhAddJsonObjectUInt64(structured, "keys_searched", searched);
     PhAddJsonObjectUInt64(structured, "denied_count", denied);
     PhAddJsonObjectBoolean(structured, "timed_out", timedOut);

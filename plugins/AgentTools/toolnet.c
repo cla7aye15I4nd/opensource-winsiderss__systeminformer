@@ -367,6 +367,7 @@ typedef struct _AT_NETWORK_FILTER
     HANDLE Pid;
     BOOLEAN HaveProtocol;
     ULONG Protocol;
+    ULONG ProtocolMask;
     PPH_STRING State;
     PPH_STRING AddressContains;
     BOOLEAN HavePort;
@@ -385,7 +386,7 @@ BOOLEAN AtpNetworkMatchesFilter(
     if (Filter->HavePid && Item->ProcessId != Filter->Pid)
         return FALSE;
 
-    if (Filter->HaveProtocol && Item->ProtocolType != Filter->Protocol)
+    if (Filter->HaveProtocol && (Item->ProtocolType & Filter->ProtocolMask) != Filter->Protocol)
         return FALSE;
 
     if (Filter->HavePort && Item->LocalEndpoint.Port != Filter->Port && Item->RemoteEndpoint.Port != Filter->Port)
@@ -450,6 +451,15 @@ VOID AtpListNetworkConnections(
         if (protocol = AtGetArgumentString(Call->Arguments, "protocol"))
         {
             filter.HaveProtocol = AtParseProtocolType(protocol, &filter.Protocol);
+            filter.ProtocolMask = ULONG_MAX;
+
+            if (filter.HaveProtocol && (filter.Protocol & PH_NETWORK_TYPE_IPV4))
+            {
+                // "tcp" is asked for as every TCP connection, not as the IPv4 ones.
+                filter.ProtocolMask = PH_PROTOCOL_TYPE_MASK;
+                filter.Protocol &= PH_PROTOCOL_TYPE_MASK;
+            }
+
             PhDereferenceObject(protocol);
         }
 
@@ -556,6 +566,12 @@ VOID AtpListNetworkConnections(
             }
 
             AtJsonAddString(row, "process_name", item->ProcessName);
+
+            if (processItem)
+                AtJsonAddWin32FileName(row, "image_path", processItem->FileName);
+            else
+                AtJsonAddNull(row, "image_path");
+
             AtJsonAddString(row, "owner_name", item->OwnerName);
             AtJsonAddString(row, "remote_host", item->RemoteHostString);
             AtJsonAddTime(row, "create_time", &item->CreateTime);

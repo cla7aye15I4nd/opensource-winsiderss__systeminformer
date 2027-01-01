@@ -394,6 +394,7 @@ VOID AtpGetSystemHistory(
     AtpAddStats(structured, "io_other_bytes", &ioOther, TRUE);
     AtpAddStats(structured, "commit_bytes", &commit, FALSE);
     AtpAddStats(structured, "physical_in_use_bytes", &physical, FALSE);
+    PhAddJsonObjectUInt64(structured, "physical_total_bytes", (ULONG64)PhSystemBasicInformation.NumberOfPhysicalPages * PhSystemBasicInformation.PageSize);
 
     if (perCpu)
     {

@@ -637,6 +637,7 @@ VOID AtpListGpuAdapters(
     NTSTATUS status;
     AT_ROWS rows;
     PVOID structured;
+    PEXTENDEDTOOLS_INTERFACE counters;
     ULONG i;
 
     if (!AtpEnumerateGraphicsAdapters(&adapters, &adapterCount, &status))
@@ -644,6 +645,9 @@ VOID AtpListGpuAdapters(
         AtSetToolStatusError(Result, status, L"Enumerating the graphics adapters");
         return;
     }
+
+    if ((counters = AtGetExtendedToolsInterface()) && !AtpGpuCountersEnabled())
+        counters = NULL;
 
     structured = PhCreateJsonObject();
     AtInitializeRows(&rows, Call->Arguments);
@@ -658,6 +662,12 @@ VOID AtpListGpuAdapters(
         AtpAddAdapterDeviceIds(row, adapters[i].hAdapter);
         AtpAddAdapterDriverModel(row, adapters[i].hAdapter);
         AtpAddAdapterType(row, adapters[i].hAdapter);
+
+        if (counters)
+            PhAddJsonObjectUInt64(row, "dedicated_memory_bytes", counters->GetGpuAdapterDedicated(adapters[i].AdapterLuid));
+        else
+            AtJsonAddNull(row, "dedicated_memory_bytes");
+
         AtpAddAdapterMemoryLimits(row, adapters[i].hAdapter);
         AtpAddAdapterStatistics(row, adapters[i].AdapterLuid);
         AtpAddAdapterSensors(row, adapters[i].hAdapter);

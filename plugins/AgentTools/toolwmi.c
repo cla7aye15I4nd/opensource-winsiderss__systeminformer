@@ -840,6 +840,28 @@ VOID AtpListWmiSubscriptions(
 
     requested = AtGetArgumentString(Call->Arguments, "namespace");
 
+    // Collapse accidental double backslashes (e.g. JSON-escaped root\\subscription) while
+    // preserving a leading separator so remote-server paths are still rejected below.
+    if (requested && wcsstr(requested->Buffer, L"\\\\"))
+    {
+        PH_STRING_BUILDER sb;
+        SIZE_T count = requested->Length / sizeof(WCHAR);
+
+        PhInitializeStringBuilder(&sb, requested->Length);
+
+        for (SIZE_T j = 0; j < count; j++)
+        {
+            WCHAR ch = requested->Buffer[j];
+
+            if (ch == OBJ_NAME_PATH_SEPARATOR && j > 0 && requested->Buffer[j - 1] == OBJ_NAME_PATH_SEPARATOR)
+                continue;
+
+            PhAppendCharStringBuilder(&sb, ch);
+        }
+
+        PhMoveReference(&requested, PhFinalStringBuilderString(&sb));
+    }
+
     // A namespace path that opens with a separator names a server, and this tool reads this machine.
     if (requested && (requested->Buffer[0] == OBJ_NAME_PATH_SEPARATOR || requested->Buffer[0] == L'/'))
     {

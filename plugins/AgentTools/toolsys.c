@@ -222,6 +222,7 @@ VOID AtpListKernelDrivers(
     BOOLEAN unsignedOnly;
     AT_ROWS rows;
     PVOID structured;
+    ULONG imageUnreadable = 0;
     ULONG i;
 
     status = PhEnumKernelModules(&modules);
@@ -293,6 +294,9 @@ VOID AtpListKernelDrivers(
                 continue;
             }
 
+            if ((needVerify && verifyResult == VrUnknown) || (needMicrosoft && !microsoftKnown))
+                imageUnreadable++;
+
             if (needVerify)
             {
                 AtJsonAddStringZ(row, "verify_result", AtVerifyResultString(verifyResult));
@@ -328,6 +332,7 @@ VOID AtpListKernelDrivers(
     PhClearReference(&nameContains);
 
     AtAddRows(structured, "drivers", &rows);
+    PhAddJsonObjectUInt64(structured, "image_unreadable_count", imageUnreadable);
     AtAddSnapshot(structured);
 
     Result->StructuredContent = structured;
@@ -1337,6 +1342,8 @@ VOID AtpAddSpeculationControl(
 {
     SYSTEM_SPECULATION_CONTROL_INFORMATION speculation;
     PVOID entry;
+    PVOID active;
+    PVOID presentOnly;
 
     if (!NT_SUCCESS(NtQuerySystemInformation(
         SystemSpeculationControlInformation,
@@ -1363,6 +1370,33 @@ VOID AtpAddSpeculationControl(
     PhAddJsonObjectBoolean(entry, "ssbd_available", !!speculation.SpeculationControlFlags.SpeculativeStoreBypassDisableAvailable);
     PhAddJsonObjectBoolean(entry, "ssbd_system_wide", !!speculation.SpeculationControlFlags.SpeculativeStoreBypassDisabledSystemWide);
     PhAddJsonObjectBoolean(entry, "ssbd_kernel", !!speculation.SpeculationControlFlags.SpeculativeStoreBypassDisabledKernel);
+
+    // The flags mix what is switched on with what could be. Microsoft documents IBRS and STIBP as
+    // the MSR being present and SSBD available as the system supporting it.
+    active = PhCreateJsonArray();
+    presentOnly = PhCreateJsonArray();
+
+    if (speculation.SpeculationControlFlags.BpbEnabled)
+        PhAddJsonArrayObject(active, PhCreateJsonStringObject("branch_prediction_barrier"));
+    if (speculation.SpeculationControlFlags.SmepPresent)
+        PhAddJsonArrayObject(active, PhCreateJsonStringObject("smep"));
+    if (speculation.SpeculationControlFlags.SpecCtrlRetpolineEnabled)
+        PhAddJsonArrayObject(active, PhCreateJsonStringObject("retpoline"));
+    if (speculation.SpeculationControlFlags.SpecCtrlImportOptimizationEnabled)
+        PhAddJsonArrayObject(active, PhCreateJsonStringObject("import_optimization"));
+    if (speculation.SpeculationControlFlags.IbrsPresent)
+        PhAddJsonArrayObject(presentOnly, PhCreateJsonStringObject("ibrs"));
+    if (speculation.SpeculationControlFlags.StibpPresent)
+        PhAddJsonArrayObject(presentOnly, PhCreateJsonStringObject("stibp"));
+
+    if (speculation.SpeculationControlFlags.SpeculativeStoreBypassDisabledSystemWide ||
+        speculation.SpeculationControlFlags.SpeculativeStoreBypassDisabledKernel)
+        PhAddJsonArrayObject(active, PhCreateJsonStringObject("ssbd"));
+    else if (speculation.SpeculationControlFlags.SpeculativeStoreBypassDisableAvailable)
+        PhAddJsonArrayObject(presentOnly, PhCreateJsonStringObject("ssbd"));
+
+    PhAddJsonObjectValue(entry, "active", active);
+    PhAddJsonObjectValue(entry, "supported_but_not_reported_active", presentOnly);
     PhAddJsonObjectValue(Structured, "speculation_control", entry);
 }
 

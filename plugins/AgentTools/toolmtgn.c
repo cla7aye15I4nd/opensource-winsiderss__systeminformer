@@ -33,10 +33,21 @@ BOOLEAN AtpQueryMitigationPolicy(
 #define AT_BEGIN_POLICY(Key, Policy) \
     if (AtpQueryMitigationPolicy(ProcessHandle, Policy, &information)) \
     { \
+        PCSTR policyKey = Key; \
         PVOID entry = PhCreateJsonObject();
 
 #define AT_POLICY_FLAG(Union, Member, Name) \
-        PhAddJsonObjectBoolean(entry, Name, !!information.Union.Member)
+        do \
+        { \
+            BOOLEAN enabled = !!information.Union.Member; \
+            PhAddJsonObjectBoolean(entry, Name, enabled); \
+            if (enabled) \
+            { \
+                PPH_BYTES label = PhFormatBytes("%s.%s", policyKey, Name); \
+                PhAddJsonArrayObject(EnabledList, PhCreateJsonStringObject(label->Buffer)); \
+                PhDereferenceObject(label); \
+            } \
+        } while (0)
 
 #define AT_END_POLICY(Key) \
         PhAddJsonObjectValue(Object, Key, entry); \
@@ -48,6 +59,7 @@ BOOLEAN AtpQueryMitigationPolicy(
 
 VOID AtpAddMitigations(
     _In_ PVOID Object,
+    _In_ PVOID EnabledList,
     _In_ HANDLE ProcessHandle
     )
 {
@@ -156,6 +168,7 @@ VOID AtpGetProcessMitigations(
 {
     AT_TARGET target;
     PVOID structured;
+    PVOID enabledMitigations;
     PVOID mitigations;
 
     if (!NT_SUCCESS(AtResolveProcessTarget(Call->Arguments, FALSE, 0, &target, Result)))
@@ -178,8 +191,10 @@ VOID AtpGetProcessMitigations(
     structured = PhCreateJsonObject();
     AtFillProcessIdentity(structured, target.ProcessItem);
 
+    enabledMitigations = PhCreateJsonArray();
     mitigations = PhCreateJsonObject();
-    AtpAddMitigations(mitigations, target.ProcessItem->QueryHandle);
+    AtpAddMitigations(mitigations, enabledMitigations, target.ProcessItem->QueryHandle);
+    PhAddJsonObjectValue(structured, "enabled_mitigations", enabledMitigations);
     PhAddJsonObjectValue(structured, "mitigations", mitigations);
 
     AtAddSnapshot(structured);

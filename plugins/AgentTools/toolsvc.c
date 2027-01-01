@@ -158,11 +158,44 @@ VOID AtpAddControlsAccepted(
     PhAddJsonObjectValue(Object, "controls_accepted", controls);
 }
 
+/**
+ * Gets the file a service runs.
+ *
+ * \param ServiceItem The service.
+ * \return The file name, or NULL. The caller must dereference it.
+ */
+PPH_STRING AtpGetServiceFileName(
+    _In_ PPH_SERVICE_ITEM ServiceItem
+    )
+{
+    static CONST PH_STRINGREF driversPath = PH_STRINGREF_INIT(L"\\System32\\drivers\\");
+    static CONST PH_STRINGREF extension = PH_STRINGREF_INIT(L".sys");
+    PH_STRINGREF systemRoot;
+    PPH_STRING fileName;
+
+    if (!PhIsNullOrEmptyString(ServiceItem->FileName))
+        return PhReferenceObject(ServiceItem->FileName);
+
+    if (!(ServiceItem->Type & SERVICE_DRIVER))
+        return NULL;
+
+    // A driver with no ImagePath, as Ntfs and most of the built-in ones, loads from here.
+    PhGetSystemRoot(&systemRoot);
+    fileName = PhConcatStringRef4(&systemRoot, &driversPath, &ServiceItem->Name->sr, &extension);
+
+    if (!PhDoesFileExistWin32(PhGetString(fileName)))
+        PhClearReference(&fileName);
+
+    return fileName;
+}
+
 VOID AtpFillServiceRow(
     _In_ PVOID Object,
     _In_ PPH_SERVICE_ITEM ServiceItem
     )
 {
+    PPH_STRING fileName;
+
     AtJsonAddString(Object, "name", ServiceItem->Name);
     AtJsonAddString(Object, "display_name", ServiceItem->DisplayName);
     AtJsonAddStringZ(Object, "type", AtpServiceTypeString(ServiceItem->Type));
@@ -192,7 +225,9 @@ VOID AtpFillServiceRow(
         AtJsonAddNull(Object, "process_sequence_number");
     }
 
-    AtJsonAddString(Object, "image_path", ServiceItem->FileName);
+    fileName = AtpGetServiceFileName(ServiceItem);
+    AtJsonAddString(Object, "image_path", fileName);
+    PhClearReference(&fileName);
     AtJsonAddStringZ(Object, "verify_result", AtVerifyResultString(ServiceItem->VerifyResult));
     AtJsonAddString(Object, "verify_signer", ServiceItem->VerifySignerName);
     PhAddJsonObjectBoolean(Object, "runs_in_system_process", !!(ServiceItem->Flags & SERVICE_RUNS_IN_SYSTEM_PROCESS));
@@ -274,11 +309,21 @@ BOOLEAN AtpServiceMatchesFilter(
 
     // Last, and only when asked: each of these verifies the service image on disk, so the cheap
     // filters above have already thrown away everything they can.
-    if (Filter->ExcludeMicrosoft && AtIsMicrosoftSigned(ServiceItem->FileName, NULL))
-        return FALSE;
+    if (Filter->ExcludeMicrosoft || Filter->UnsignedOnly)
+    {
+        PPH_STRING fileName = AtpGetServiceFileName(ServiceItem);
+        BOOLEAN excluded = FALSE;
 
-    if (Filter->UnsignedOnly && AtVerifyFileName(ServiceItem->FileName, NULL) == VrTrusted)
-        return FALSE;
+        if (Filter->ExcludeMicrosoft && AtIsMicrosoftSigned(fileName, NULL))
+            excluded = TRUE;
+        else if (Filter->UnsignedOnly && AtVerifyFileName(fileName, NULL) == VrTrusted)
+            excluded = TRUE;
+
+        PhClearReference(&fileName);
+
+        if (excluded)
+            return FALSE;
+    }
 
     return TRUE;
 }
@@ -440,7 +485,12 @@ VOID AtpListServices(
 
         // A verification per service, so only when the caller asked for the field or filtered on it.
         if (verifySignatures)
-            AtJsonAddMicrosoftSigned(row, "is_microsoft_signed", serviceItem->FileName);
+        {
+            PPH_STRING fileName = AtpGetServiceFileName(serviceItem);
+
+            AtJsonAddMicrosoftSigned(row, "is_microsoft_signed", fileName);
+            PhClearReference(&fileName);
+        }
 
         AtAddRow(&rows, row);
 
@@ -765,6 +815,7 @@ VOID AtpGetService(
 {
     PPH_STRING name;
     PPH_SERVICE_ITEM serviceItem;
+    PPH_STRING fileName;
     SC_HANDLE serviceHandle;
     PVOID structured;
     NTSTATUS openStatus;
@@ -792,10 +843,9 @@ VOID AtpGetService(
     AtpAddServiceKeyModifiedTime(structured, serviceItem->Name);
 
     // Named is_microsoft_signed, like every other row that carries it.
-    if (serviceItem->FileName)
-        AtJsonAddMicrosoftSigned(structured, "is_microsoft_signed", serviceItem->FileName);
-    else
-        AtJsonAddNull(structured, "is_microsoft_signed");
+    fileName = AtpGetServiceFileName(serviceItem);
+    AtJsonAddMicrosoftSigned(structured, "is_microsoft_signed", fileName);
+    PhClearReference(&fileName);
 
     openStatus = PhOpenService(
         &serviceHandle,

@@ -637,6 +637,7 @@ typedef struct _AT_LIST_FILTER
     BOOLEAN IncludeTree;
     BOOLEAN ExcludeMicrosoft;
     BOOLEAN UnsignedOnly;
+    ULONG UserUnreadable;
 } AT_LIST_FILTER, *PAT_LIST_FILTER;
 
 BOOLEAN AtpMatchesFilter(
@@ -648,7 +649,12 @@ BOOLEAN AtpMatchesFilter(
         return FALSE;
 
     if (!AtContainsString(ProcessItem->UserName, Filter->UserContains))
+    {
+        if (PhIsNullOrEmptyString(ProcessItem->UserName))
+            Filter->UserUnreadable++;
+
         return FALSE;
+    }
 
     if (Filter->HaveParentPid && ProcessItem->ParentProcessId != Filter->ParentPid)
         return FALSE;
@@ -837,6 +843,7 @@ VOID AtpListProcesses(
     }
 
     AtAddRows(structured, "processes", &rows);
+    PhAddJsonObjectUInt64(structured, "user_unreadable_count", filter.UserUnreadable);
 
     if (AtGetArgumentUInt64(Call->Arguments, "since_snapshot_id", &sinceSnapshotId))
         AtAddProcessChanges(structured, (ULONG)min(sinceSnapshotId, MAXULONG));

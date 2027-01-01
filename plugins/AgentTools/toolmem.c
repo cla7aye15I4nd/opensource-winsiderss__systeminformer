@@ -610,6 +610,7 @@ VOID AtpGetProcessMemoryRegions(
     ULONG privateRegions = 0;
     ULONG executablePrivateRegions = 0;
     ULONG64 executablePrivateBytes = 0;
+    ULONG writableExecutableRegions = 0;
     PLIST_ENTRY entry;
     AT_ROWS rows;
     PVOID structured;
@@ -668,6 +669,12 @@ VOID AtpGetProcessMemoryRegions(
         {
             executablePrivateRegions++;
             executablePrivateBytes += summaryItem->RegionSize;
+        }
+
+        if ((summaryItem->State & MEM_COMMIT) &&
+            FlagOn(summaryItem->Protect, PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
+        {
+            writableExecutableRegions++;
         }
     }
 
@@ -729,6 +736,7 @@ VOID AtpGetProcessMemoryRegions(
         PhAddJsonObjectUInt64(summary, "private_regions", privateRegions);
         PhAddJsonObjectUInt64(summary, "executable_private_regions", executablePrivateRegions);
         PhAddJsonObjectUInt64(summary, "executable_private_bytes", executablePrivateBytes);
+        PhAddJsonObjectUInt64(summary, "writable_and_executable_regions_now", writableExecutableRegions);
         PhAddJsonObjectValue(structured, "summary", summary);
     }
 

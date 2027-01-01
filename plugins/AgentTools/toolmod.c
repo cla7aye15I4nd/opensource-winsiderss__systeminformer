@@ -658,6 +658,24 @@ BOOLEAN NTAPI AtpCoherencyModuleCallback(
     return TRUE;
 }
 
+static PCWSTR AtpCoherencyCoverageString(
+    _In_ PH_IMAGE_COHERENCY_SCAN_TYPE ScanType
+    )
+{
+    switch (ScanType)
+    {
+    case PhImageCoherencyNormal:
+        return L"partial: up to 40 MiB of each executable section";
+    case PhImageCoherencyFull:
+        return L"full: all executable sections including code caves";
+    case PhImageCoherencySharedOriginal:
+        return L"kernel shared-original page check only (no content comparison)";
+    case PhImageCoherencyQuick:
+    default:
+        return L"partial: image header and a few sample pages of each executable section only (not a full image comparison)";
+    }
+}
+
 VOID AtpGetProcessImageCoherency(
     _In_ PAT_TOOL_CALL Call,
     _In_ PAT_TARGET Target,
@@ -692,7 +710,11 @@ VOID AtpGetProcessImageCoherency(
     structured = PhCreateJsonObject();
     AtFillProcessIdentity(structured, Target->ProcessItem);
     AtJsonAddWin32FileName(structured, "file_path", Target->ProcessItem->FileName);
-    AtJsonAddStringZ(structured, "scan_type", scanTypeName ? PhGetString(scanTypeName) : L"quick");
+    {
+        PCWSTR scanTypeText = scanTypeName ? PhGetString(scanTypeName) : L"quick";
+        AtJsonAddStringZ(structured, "scan_type", scanTypeText);
+    }
+    AtJsonAddStringZ(structured, "scan_coverage", AtpCoherencyCoverageString(context.ScanType));
     AtpAddCoherency(structured, status, coherency);
 
     if (AtJsonGetObjectBoolean(Call->Arguments, "include_modules"))

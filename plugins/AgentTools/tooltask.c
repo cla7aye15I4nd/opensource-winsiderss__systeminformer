@@ -25,6 +25,7 @@ typedef struct _AT_TASK_CONTEXT
     PPH_STRING NameContains;
     PPH_STRING ActionContains;
     PPH_STRING StateFilter;
+    PPH_STRING OutcomeFilter;
     BOOLEAN EnabledOnly;
     BOOLEAN HiddenOnly;
     BOOLEAN ExcludeMicrosoftFolder;
@@ -43,6 +44,36 @@ PPH_STRING AtpTaskStringFromBstr(
         return NULL;
 
     return PhCreateStringEx(String, SysStringLen(String) * sizeof(WCHAR));
+}
+
+// What the scheduler's result code says happened. The scheduler puts its own states where an exit
+// code goes, so a task that is still running has a nonzero result.
+PCWSTR AtpTaskOutcomeString(
+    _In_ LONG LastResult
+    )
+{
+    switch (LastResult)
+    {
+    case S_OK:
+        return L"succeeded";
+    case SCHED_S_TASK_RUNNING:
+        return L"still_running";
+    case SCHED_S_TASK_HAS_NOT_RUN:
+        return L"never_run";
+    case SCHED_S_TASK_TERMINATED:
+        return L"stopped_by_user";
+    case SCHED_S_TASK_QUEUED:
+        return L"queued";
+    case SCHED_S_TASK_READY:
+    case SCHED_S_TASK_DISABLED:
+    case SCHED_S_TASK_NO_MORE_RUNS:
+    case SCHED_S_TASK_NOT_SCHEDULED:
+    case SCHED_S_TASK_NO_VALID_TRIGGERS:
+    case SCHED_S_EVENT_TRIGGER:
+        return L"no_result";
+    default:
+        return L"error";
+    }
 }
 
 VOID AtpTaskAddBstr(
@@ -664,7 +695,10 @@ VOID AtpTaskAddTask(
     TASK_STATE state = TASK_STATE_UNKNOWN;
     VARIANT_BOOL enabled = VARIANT_FALSE;
     PCWSTR stateString;
+    PCWSTR outcomeString = NULL;
     HRESULT enabledResult;
+    HRESULT resultStatus;
+    LONG lastResult = 0;
     HRESULT result;
     LONG value = 0;
     DATE date = 0.0;
@@ -705,6 +739,21 @@ VOID AtpTaskAddTask(
     if (Context->EnabledOnly && HR_SUCCESS(enabledResult) && enabled == VARIANT_FALSE)
         goto CleanupExit;
 
+    // A task that has never run says so in the status and leaves the value alone.
+    resultStatus = IRegisteredTask_get_LastTaskResult(Task, &lastResult);
+
+    if (resultStatus == SCHED_S_TASK_HAS_NOT_RUN)
+    {
+        lastResult = resultStatus;
+        resultStatus = S_OK;
+    }
+
+    if (HR_SUCCESS(resultStatus))
+        outcomeString = AtpTaskOutcomeString(lastResult);
+
+    if (Context->OutcomeFilter && (!outcomeString || !PhEqualString2(Context->OutcomeFilter, outcomeString, TRUE)))
+        goto CleanupExit;
+
     row = PhCreateJsonObject();
     AtJsonAddString(row, "name", name);
     AtJsonAddString(row, "path", path);
@@ -720,15 +769,17 @@ VOID AtpTaskAddTask(
 
     // The exit code of the last run, as the scheduler recorded it. It is an HRESULT-shaped value
     // that carries a process exit code for an exec action, so it is signed and reported both ways.
-    if (HR_SUCCESS(IRegisteredTask_get_LastTaskResult(Task, &value)))
+    if (HR_SUCCESS(resultStatus))
     {
-        PhAddJsonObjectInt64(row, "last_result", value);
-        AtJsonAddHex(row, "last_result_hex", (ULONG)value);
+        PhAddJsonObjectInt64(row, "last_result", lastResult);
+        AtJsonAddHex(row, "last_result_hex", (ULONG)lastResult);
+        AtJsonAddStringZ(row, "last_outcome", outcomeString);
     }
     else
     {
         AtJsonAddNull(row, "last_result");
         AtJsonAddNull(row, "last_result_hex");
+        AtJsonAddNull(row, "last_outcome");
     }
 
     if (HR_SUCCESS(IRegisteredTask_get_NumberOfMissedRuns(Task, &value)))
@@ -932,6 +983,7 @@ VOID AtpListScheduledTasks(
     context.NameContains = AtGetArgumentString(Call->Arguments, "name_contains");
     context.ActionContains = AtGetArgumentString(Call->Arguments, "action_contains");
     context.StateFilter = AtGetArgumentString(Call->Arguments, "state");
+    context.OutcomeFilter = AtGetArgumentString(Call->Arguments, "last_outcome");
     context.EnabledOnly = AtJsonGetObjectBoolean(Call->Arguments, "enabled_only");
     context.HiddenOnly = AtJsonGetObjectBoolean(Call->Arguments, "hidden_only");
     context.ExcludeMicrosoftFolder = AtJsonGetObjectBoolean(Call->Arguments, "exclude_microsoft_folder");
@@ -954,6 +1006,7 @@ VOID AtpListScheduledTasks(
     PhClearReference(&context.NameContains);
     PhClearReference(&context.ActionContains);
     PhClearReference(&context.StateFilter);
+    PhClearReference(&context.OutcomeFilter);
 
 CleanupExit:
 
