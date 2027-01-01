@@ -2630,9 +2630,8 @@ NTSTATUS PhGetTokenIntegrityLevelEx(
     if (!NT_SUCCESS(status))
         return status;
 
-    integrityLevel.AppContainer = FALSE;
+    integrityLevel.Level = 0;
     integrityLevel.Mandatory = -1;
-    integrityLevel.Plus = FALSE;
 
     if (NT_SUCCESS(PhGetTokenIsAppContainer(TokenHandle, &tokenIsAppContainer)) && tokenIsAppContainer)
     {
